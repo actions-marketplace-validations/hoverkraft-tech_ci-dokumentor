@@ -22,7 +22,9 @@ CI Dokumentor uses GitHub Actions for continuous integration and deployment with
 ```yaml
 .github/workflows/
 ├── __shared-ci.yml          # Reusable CI tasks
+├── __checks.yml             # Build, lint and test jobs
 ├── main-ci.yml             # Main branch CI/CD
+├── release.yml             # Manual and scheduled npm releases
 ├── pull-request-ci.yml     # PR validation
 ├── semantic-pull-request.yml # PR title validation
 ├── greetings.yml           # Welcome new contributors
@@ -36,10 +38,14 @@ CI Dokumentor uses GitHub Actions for continuous integration and deployment with
 graph TD
     A[pull-request-ci.yml] --> B[__shared-ci.yml]
     C[main-ci.yml] --> B
-    C --> D[Docker Build]
-    C --> E[Release]
+    B --> D[Docker Build]
+    D --> V[CLI and action image validation]
+    R[release.yml] --> B
+    B --> V
+    V --> P0[Promote validated release images]
+    P0 --> E[Release]
     C --> F[Documentation Update]
-    C --> G[NPM Publish]
+    E --> G[NPM Publish]
 
     B --> H[Linting]
     B --> I[Node.js CI]
@@ -69,14 +75,43 @@ graph TD
 - **Build** - nx build all packages
 - **Test** - Comprehensive test suite with coverage
 - **Security** - Dependency vulnerability scanning
-- **Coverage Report** - Codecov integration
+- **Native reports** - One native JSON report containing tests and coverage across all Vitest workspace projects
+
+#### Consolidated CI Reports
+
+The terminal `reports` job waits for repository lint, Node.js checks, the image
+build, and image tests. It publishes one Actions summary with expandable details.
+Lint and test findings use GitHub annotations. Coverage uses GitHub Code Quality
+when available and is also submitted to Codecov. The consolidated PR comment
+separates lint, tests and coverage, with successful checks collapsed and failures
+visible. Codecov's additional comment is disabled in `codecov.yml`. Coverage totals
+are labelled as merged producer measurements; Codecov may count partial lines differently.
+
+The Node.js actions use the installed Biome and Vitest presets. Vitest is selected
+explicitly to run the root projects configuration; local `pnpm test` uses Nx.
+The presets configure
+native reporters and fresh output directories; no CI-specific package scripts or
+report filenames are needed in this repository.
+
+The separate `CI complete` job depends on `checks` and `reports`. The checks group
+exports every producer result automatically, including newly added jobs.
+It fails on failed, cancelled or unexpectedly skipped jobs. Report publication
+can succeed while reporting failed tests; the producer and `CI complete` remain
+failed. Require the resulting `CI complete / Check jobs` check for merging instead of treating the reporting
+workflow as the overall CI verdict.
+
+The Vitest preset uses the root projects configuration and produces one JSON
+report containing tests and coverage. Compiled output and type declarations stay
+excluded by the project configuration. The Biome preset produces SARIF. The
+actions validate these outputs before collection. For local checks, use
+`pnpm test:coverage` and `pnpm lint`.
 
 #### Package Testing Stage
 
 - **CLI Build Verification** - Ensure CLI binary is properly built
-- **Package Creation** - Create npm tarball using `npm pack`
-- **Global Installation** - Install package globally from tarball
-- **Command Testing** - Test version, help, and generate commands
+- **Package Creation** - Create the CLI tarball using the workspace package manager
+- **Isolated Installation** - Install the tarball in a temporary consumer project
+- **Command Testing** - Check the exact package version, help, and generation without writing documentation
 - **Output Validation** - Verify documentation generation works
 - **Artifact Upload** - Upload tested package for later publishing
 
@@ -130,16 +165,7 @@ To pass CI, your PR must:
 - **Tag management** - Latest, version tags, and SHA tags
 - **Security scanning** - Container vulnerability assessment
 
-#### 4. Npm Publish Job
-
-- **Tag-triggered** - Only runs on Git tag pushes
-- **Artifact reuse** - Publishes tested package tarball
-- **Shared workflow** - Delegates npm publishing to the reusable Node.js release workflow
-- **Provenance** - Includes npm provenance for security
-- **Scoped package** - Published as `@ci-dokumentor/cli`
-- **Public access** - Available for global installation
-
-#### 5. Release Job
+#### 3. Documentation Job
 
 - **Readme generation** - Auto-update repository readme
 - **Documentation updates** - Generate action/workflow docs
@@ -161,50 +187,18 @@ Images are published to GitHub Container Registry:
 
 ## Release Automation
 
-### Semantic Versioning
+The dedicated `release.yml` workflow prepares committed versions, validates
+packages through shared CI, promotes tested Docker image digests, and publishes the exact tested tarballs. It runs
+manually or weekly, with an optional manual force input. A normal run with no
+changes skips publication. Main CI does not publish npm packages.
 
-CI Dokumentor follows semantic versioning:
+The internal [release workflow](https://github.com/hoverkraft-tech/ci-dokumentor/blob/main/.github/workflows/release.yml)
+uses the original shared CI job results to verify candidate image promotion.
 
-- **Major (1.0.0)** - Breaking changes
-- **Minor (0.1.0)** - New features (backward compatible)
-- **Patch (0.0.1)** - Bugfixes
-
-### Automated Releases
-
-The release process is triggered by:
-
-1. **Manual workflow dispatch**
-2. **Tag creation**
-3. **Scheduled releases** (weekly)
-
-### Release Steps
-
-1. **Version Detection** - Parse version from tags or package.json
-2. **Changelog Generation** - Auto-generate from commit history
-3. **Asset Creation** - Build and package artifacts
-4. **Docker Image** - Build and tag container images
-5. **Documentation** - Update documentation and readme
-6. **GitHub Release** - Create release with notes and assets
-7. **NPM Publish** - Publish CLI package to npm registry (triggered on tags)
-
-### NPM Publishing Pipeline
-
-- **Tag Trigger** - Automatically triggered on Git tag pushes
-- **Artifact Reuse** - Publishes the exact tarball that was tested
-- **Reusable Release** - Uses the shared Node.js release workflow for tarball download and `npm publish`
-- **Provenance** - Includes npm provenance for supply chain security
-- **Public Access** - Published as public scoped package `@ci-dokumentor/cli`
-
-The two-stage approach ensures that the published package works correctly in real-world scenarios before it reaches the npm registry.
-
-### Release Artifacts
-
-Each release includes:
-
-- **Source code** - Tarball and ZIP
-- **Docker images** - Multi-architecture containers
-- **Documentation** - Generated docs archive
-- **NPM Package** - Standalone CLI package with bundled dependencies
+Release summaries use the organization's `CHANGELOG_SUMMARY` secret, which
+contains the complete provider configuration and credential as JSON. The workflow
+passes this secret directly to the reusable release workflow's `changelog-summary`
+secret.
 
 ## Documentation Deployment
 
@@ -377,7 +371,7 @@ export NODE_ENV=test
 # Run CI commands locally
 pnpm install --frozen-lockfile
 pnpm build
-pnpm test:ci
+pnpm test:coverage
 pnpm lint
 ```
 
@@ -412,7 +406,7 @@ new-job:
   permissions:
     contents: read # Minimal permissions
   steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: Your new step
       run: echo "New functionality"
 ```

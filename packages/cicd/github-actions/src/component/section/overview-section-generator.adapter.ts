@@ -4,18 +4,19 @@ import {
   type FormatterAdapter,
 } from "@ci-dokumentor/core";
 import { injectable } from "inversify";
-import type { GitHubActionsManifest } from "../github-actions-parser.js";
-import { GitHubActionsSectionGeneratorAdapter } from "./github-actions-section-generator.adapter.js";
+import type { GitHubActionsManifest } from "../../github-actions-parser.js";
+import { GitHubActionsSectionGeneratorAdapter } from "../../section/github-actions-section-generator.adapter.js";
 
 @injectable()
-export class OverviewSectionGenerator extends OverviewSectionMixin<
+export class ComponentOverviewSectionGenerator extends OverviewSectionMixin<
   GitHubActionsManifest,
   typeof GitHubActionsSectionGeneratorAdapter
 >(GitHubActionsSectionGeneratorAdapter) {
   public override getDescription(
     manifest: GitHubActionsManifest,
   ): string | undefined {
-    return "description" in manifest ? manifest.description : undefined;
+    if (!manifest) throw new TypeError("An overview requires a manifest.");
+    return manifest.description;
   }
 
   public override async generateAdditionalContent(

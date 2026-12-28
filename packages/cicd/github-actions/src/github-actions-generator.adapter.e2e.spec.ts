@@ -1,32 +1,51 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   FileRendererAdapter,
-  type RepositoryProvider,
-  type RendererAdapter,
-  MarkdownFormatterAdapter,
   type FormatterAdapter,
+  MarkdownFormatterAdapter,
+  type RendererAdapter,
+  type RepositoryProvider,
 } from "@ci-dokumentor/core";
+import {
+  RepositoryProviderMockFactory,
+  sanitizeSnapshotContent,
+} from "@ci-dokumentor/core/tests";
 import { GitRepositoryProvider } from "@ci-dokumentor/repository-git";
-import { sanitizeSnapshotContent } from "@ci-dokumentor/core/tests";
-import mockFs, { restore } from "mock-fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initTestContainer } from "./container.js";
 import { GitHubActionsGeneratorAdapter } from "./github-actions-generator.adapter.js";
 
-const rootPath = join(__dirname, "../../../..");
-
 describe("GitHubActionsGeneratorAdapter - Integration Tests", () => {
+  let rootPath: string;
   let repositoryProvider: RepositoryProvider;
   let formatterAdapter: FormatterAdapter;
   let rendererAdapter: RendererAdapter;
   let gitHubActionsGeneratorAdapter: GitHubActionsGeneratorAdapter;
 
   beforeEach(async () => {
+    rootPath = mkdtempSync(join(tmpdir(), "ci-dokumentor-generator-"));
     // Use real dependencies from the container
     const container = initTestContainer();
 
     repositoryProvider = container.get(GitRepositoryProvider);
+    const repositoryInfo = await repositoryProvider.getRepositoryInfo();
+    vi.spyOn(repositoryProvider, "getRepositoryInfo").mockResolvedValue({
+      ...repositoryInfo,
+      rootDir: rootPath,
+    });
+    vi.spyOn(repositoryProvider, "getLatestVersion").mockResolvedValue({
+      sha: "a".repeat(40),
+      ref: "1.0.0",
+    });
     formatterAdapter = container.get(MarkdownFormatterAdapter);
     rendererAdapter = container.get(FileRendererAdapter);
 
@@ -36,10 +55,209 @@ describe("GitHubActionsGeneratorAdapter - Integration Tests", () => {
   });
 
   afterEach(() => {
-    // Restore real file system
-    restore();
+    rmSync(rootPath, { recursive: true, force: true });
     // Restore all mocks
     vi.restoreAllMocks();
+  });
+
+  describe("repository catalog", () => {
+    const generate = async () => {
+      const source = join(rootPath, "README.md");
+      await rendererAdapter.initialize(source, formatterAdapter);
+      await gitHubActionsGeneratorAdapter.generateDocumentation({
+        source,
+        rendererAdapter,
+        repositoryProvider,
+        sections: {},
+      });
+      await rendererAdapter.finalize();
+      return readFileSync(source, "utf8");
+    };
+
+    function write(path: string, content: string) {
+      const file = join(rootPath, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content);
+    }
+
+    it("indexes public components, preserving surrounding prose and removing stale entries", async () => {
+      // Arrange
+      const action =
+        "name: Build\ndescription: Build [A](../A.md) | B. More details.\nruns: {using: composite}";
+      write("actions/docker/build/action.yaml", action);
+      write(
+        "actions/helm/lint/action.yml",
+        "name: Helm - Lint\nruns: {using: composite}",
+      );
+      write("actions/docker/build/internal/action.yml", action);
+      write(
+        "actions/fixture/action.yml",
+        "# ci-dokumentor: internal\n" + action,
+      );
+      write(
+        ".github/workflows/test.yml",
+        "# Run tests.\nname: Test\non: workflow_call\njobs: {}",
+      );
+      write(
+        ".github/workflows/__checks.yml",
+        "name: Internal\non: [workflow_call]",
+      );
+      write(".github/workflows/push.yml", "name: Push\non: push");
+      write(".github/workflows/empty.yml", "name: Empty\non:\njobs: {}");
+      write(
+        "README.md",
+        "# Project 🚀\n\n<!-- actions:start -->\nOld\n<!-- actions:end -->\n\nManual notes.\n\n<!-- workflows:start -->\n<!-- workflows:end -->\n\nFooter.\n",
+      );
+
+      // Act
+      const readme = await generate();
+
+      // Assert
+      expect(readme).toMatch(/^# Project 🚀\n\n<!-- actions:start -->/);
+      expect(readme).toContain("[Build](actions/docker/build/README.md)");
+      expect(readme).toContain("### Docker");
+      expect(readme).toContain("### Helm");
+      expect(readme).toContain("[Helm - Lint](actions/helm/lint/README.md)");
+      expect(readme).toContain("Build A \\| B.");
+      expect(readme).toContain("[Test](.github/workflows/test.md)");
+      expect(readme).toContain("Run tests.");
+      expect(readme).not.toMatch(
+        /Old|internal|fixture|Push|Empty|More details|## License|A\.md/,
+      );
+      expect(readme).toContain(
+        "<!-- actions:end -->\n\nManual notes.\n\n<!-- workflows:start -->",
+      );
+      expect(readme).toMatch(/Footer\.\n$/);
+      expect(await generate()).toBe(readme);
+
+      rmSync(join(rootPath, ".github/workflows/test.yml"));
+      expect(await generate()).toContain(
+        "<!-- workflows:start -->\n<!-- workflows:end -->",
+      );
+    });
+
+    it("keeps examples and the project title while refreshing the logo and repository badges", async () => {
+      // Arrange
+      const example =
+        "~~~md\n<!-- actions:start -->\n<!-- actions:end -->\n~~~\n";
+      write(
+        "README.md",
+        example +
+          "<!-- header:start -->\n# Project 🚀\nOld logo\n<!-- header:end -->\n\n<!-- badges:start -->\n<!-- badges:end -->\n\n<!-- generated:start -->\n<!-- generated:end -->\n",
+      );
+      write("actions/invalid/action.yml", "invalid: [");
+      write(
+        ".github/readme-badges.json",
+        JSON.stringify([
+          {
+            label: "Build",
+            url: "https://example.com/build.svg",
+            linkUrl: "https://example.com/ci",
+          },
+        ]),
+      );
+      vi.spyOn(repositoryProvider, "getLogo").mockResolvedValue(
+        `file://${join(rootPath, ".github/logo.svg")}`,
+      );
+      vi.spyOn(repositoryProvider, "getLicense").mockResolvedValue(undefined);
+      vi.spyOn(repositoryProvider, "getContributing").mockResolvedValue(
+        undefined,
+      );
+
+      // Act
+      const readme = await generate();
+
+      // Assert
+      expect(readme).toContain(example);
+      expect(readme).toContain("<!-- header:start -->\n\n# Project 🚀\n");
+      expect(readme).toContain('<img src=".github/logo.svg"');
+      expect(readme).toContain('alt="Logo for Project 🚀"');
+      expect(readme).not.toContain("Old logo");
+      expect(await generate()).toBe(readme);
+      expect(readme).toContain("[![Release]");
+      expect(readme).toContain(
+        "[![Build](https://example.com/build.svg)](https://example.com/ci)",
+      );
+      expect(readme).not.toContain("Marketplace");
+      expect(readme).toContain("automatically generated by [CI Dokumentor]");
+    });
+
+    it("reports invalid badge JSON without rewriting the README", async () => {
+      // Arrange
+      const readme =
+        "<!-- badges:start -->\nPrevious badges\n<!-- badges:end -->\n";
+      write("README.md", readme);
+      write(".github/readme-badges.json", "[");
+
+      // Act and Assert
+      await expect(generate()).rejects.toThrow(".github/readme-badges.json");
+      expect(readFileSync(join(rootPath, "README.md"), "utf8")).toBe(readme);
+    });
+
+    it("refreshes the marked overview from About and removes it when cleared", async () => {
+      // Arrange
+      write(
+        "README.md",
+        "# Project\n\n<!-- overview:start -->\nOld text\n<!-- overview:end -->\n\nManual notes.\n",
+      );
+      repositoryProvider = RepositoryProviderMockFactory.create({
+        getRepositoryInfo: await repositoryProvider.getRepositoryInfo(),
+      });
+      repositoryProvider.getDescription = vi
+        .fn<() => Promise<string | undefined>>()
+        .mockResolvedValueOnce("CI for Go modules.")
+        .mockResolvedValueOnce(undefined);
+
+      // Act
+      const readme = await generate();
+      const cleared = await generate();
+
+      // Assert
+      expect(readme).toBe(
+        "# Project\n\n<!-- overview:start -->\n\n## Overview\n\nCI for Go modules.\n\n<!-- overview:end -->\n\nManual notes.\n",
+      );
+      expect(cleared).toBe(
+        "# Project\n\n<!-- overview:start -->\n<!-- overview:end -->\n\nManual notes.\n",
+      );
+    });
+
+    it("keeps the previous overview when About is unavailable", async () => {
+      // Arrange
+      const input =
+        "<!-- overview:start -->\nOld text\n<!-- overview:end -->\n";
+      write("README.md", input);
+
+      // Act & Assert
+      await expect(generate()).rejects.toThrow(
+        "cannot read the About description",
+      );
+      expect(readFileSync(join(rootPath, "README.md"), "utf8")).toBe(input);
+    });
+
+    it("recognizes padded markers and preserves CRLF and the unterminated final line", async () => {
+      // Arrange
+      write(
+        "README.md",
+        "Résumé\r\n  <!-- workflows:start --> \r\nStale\r\n\t<!-- workflows:end -->  \r\nFooter",
+      );
+
+      // Act
+      const readme = await generate();
+
+      // Assert
+      expect(readme).toBe(
+        "Résumé\r\n<!-- workflows:start -->\r\n<!-- workflows:end -->\r\nFooter",
+      );
+    });
+
+    it("rejects an incomplete marker pair without truncating the README", async () => {
+      const input = "# Project\n<!-- actions:start -->\nKeep this text.\n";
+      write("README.md", input);
+
+      await expect(generate()).rejects.toThrow(/actions/);
+
+      expect(readFileSync(join(rootPath, "README.md"), "utf8")).toBe(input);
+    });
   });
 
   describe("getPlatformName", () => {
@@ -95,10 +313,8 @@ runs:
       const sourcePath = join(rootPath, "action.yml");
       const destinationPath = join(rootPath, "README.md");
 
-      // Setup mock file with the action YAML content
-      mockFs({
-        [sourcePath]: actionYaml,
-      });
+      mkdirSync(dirname(sourcePath), { recursive: true });
+      writeFileSync(sourcePath, actionYaml);
 
       // Act
       await rendererAdapter.initialize(destinationPath, formatterAdapter);
@@ -121,7 +337,9 @@ runs:
       expect(generatedContent.length).toBeGreaterThan(0);
 
       // Snapshot test the generated content
-      const sanitizedContent = sanitizeSnapshotContent(generatedContent);
+      const sanitizedContent = sanitizeSnapshotContent(
+        generatedContent.replaceAll(rootPath, "/test"),
+      );
       expect(sanitizedContent).toMatchSnapshot("github-action-documentation");
     });
 
@@ -236,10 +454,8 @@ jobs:
       const sourcePath = join(rootPath, ".github/workflows/ci-cd.yml");
       const destinationPath = join(rootPath, ".github/workflows/ci-cd.md");
 
-      // Setup mock file with the workflow YAML content
-      mockFs({
-        [sourcePath]: workflowYaml,
-      });
+      mkdirSync(dirname(sourcePath), { recursive: true });
+      writeFileSync(sourcePath, workflowYaml);
 
       // Act
       await rendererAdapter.initialize(destinationPath, formatterAdapter);
@@ -262,12 +478,28 @@ jobs:
       expect(generatedContent.length).toBeGreaterThan(0);
 
       // Snapshot test the generated content
-      const sanitizedContent = sanitizeSnapshotContent(generatedContent);
+      const sanitizedContent = sanitizeSnapshotContent(
+        generatedContent.replaceAll(rootPath, "/test"),
+      );
       expect(sanitizedContent).toMatchSnapshot("workflow-documentation");
     });
   });
 
   describe("file support validation", () => {
+    it("offers only the sections supported by the selected GitHub source", () => {
+      // Act
+      const catalog =
+        gitHubActionsGeneratorAdapter.getSupportedSections("README.md");
+      const component =
+        gitHubActionsGeneratorAdapter.getSupportedSections("action.yml");
+
+      // Assert
+      expect(catalog).toContain("workflows");
+      expect(catalog).not.toContain("inputs");
+      expect(component).toContain("inputs");
+      expect(component).not.toContain("actions");
+    });
+
     it("should correctly identify supported GitHub Action files", () => {
       const actionFiles = ["action.yml", "action.yaml"];
 
@@ -292,7 +524,7 @@ jobs:
     it("should reject unsupported files", () => {
       const unsupportedFiles = [
         "package.json",
-        "README.md",
+        "CONTRIBUTING.md",
         "config.yml",
         "action.json",
         ".github/dependabot.yml",
@@ -330,8 +562,8 @@ jobs:
           expected: ".github/workflows/deploy.md",
         },
         {
-          input: ".github/workflows/release.yml",
-          expected: ".github/workflows/release.md",
+          input: ".github/workflows/CI.YML",
+          expected: ".github/workflows/CI.md",
         },
       ];
 
@@ -357,17 +589,17 @@ runs:
   main: index.js
 `;
 
-      // Setup mock file with malformed YAML
-      mockFs({
-        "/test/action.yml": malformedYaml,
-      });
+      writeFileSync(join(rootPath, "action.yml"), malformedYaml);
 
       // Act & Assert
-      await rendererAdapter.initialize("/test/README.md", formatterAdapter);
+      await rendererAdapter.initialize(
+        join(rootPath, "README.md"),
+        formatterAdapter,
+      );
 
       await expect(
         gitHubActionsGeneratorAdapter.generateDocumentation({
-          source: "/test/action.yml",
+          source: join(rootPath, "action.yml"),
           sections: {},
           rendererAdapter,
           repositoryProvider,
@@ -379,42 +611,47 @@ runs:
 
     it("should handle non-existent files gracefully", async () => {
       // Arrange
-      // Setup empty mock file system
-      mockFs({});
 
       // Act & Assert
-      await rendererAdapter.initialize("/test/README.md", formatterAdapter);
+      await rendererAdapter.initialize(
+        join(rootPath, "README.md"),
+        formatterAdapter,
+      );
 
       await expect(
         gitHubActionsGeneratorAdapter.generateDocumentation({
-          source: "/test/action.yml",
+          source: join(rootPath, "action.yml"),
           sections: {},
           rendererAdapter,
           repositoryProvider,
         }),
-      ).rejects.toThrow('Source file does not exist: "/test/action.yml"');
+      ).rejects.toThrow(
+        `Source file does not exist: "${join(rootPath, "action.yml")}"`,
+      );
 
       await rendererAdapter.finalize();
     });
 
     it("should handle empty YAML files", async () => {
       // Arrange
-      // Setup mock file with empty content
-      mockFs({
-        "/test/action.yml": "",
-      });
+      writeFileSync(join(rootPath, "action.yml"), "");
 
       // Act
-      await rendererAdapter.initialize("/test/README.md", formatterAdapter);
+      await rendererAdapter.initialize(
+        join(rootPath, "README.md"),
+        formatterAdapter,
+      );
 
       await expect(
         gitHubActionsGeneratorAdapter.generateDocumentation({
-          source: "/test/action.yml",
+          source: join(rootPath, "action.yml"),
           sections: {},
           rendererAdapter,
           repositoryProvider,
         }),
-      ).rejects.toThrow("Unsupported source file: /test/action.yml");
+      ).rejects.toThrow(
+        `Unsupported source file: ${join(rootPath, "action.yml")}`,
+      );
 
       await rendererAdapter.finalize();
     });

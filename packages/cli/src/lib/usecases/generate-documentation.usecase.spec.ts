@@ -1,21 +1,20 @@
-import { describe, vi, beforeEach, afterEach, type Mocked } from "vitest";
-
 import {
+  type ConcurrencyService,
   type GeneratorService,
   LinkFormat,
-  type RepositoryService,
   type ReaderAdapter,
+  type RepositoryService,
 } from "@ci-dokumentor/core";
-import type { ConcurrencyService } from "@ci-dokumentor/core";
 import {
-  GeneratorServiceMockFactory,
-  RepositoryServiceMockFactory,
-  RepositoryProviderMockFactory,
   GeneratorAdapterMockFactory,
+  GeneratorServiceMockFactory,
   ReaderAdapterMockFactory,
+  RepositoryProviderMockFactory,
+  RepositoryServiceMockFactory,
 } from "@ci-dokumentor/core/tests";
-import type { LoggerService } from "../logger/logger.service.js";
+import { afterEach, beforeEach, describe, type Mocked, vi } from "vitest";
 import { LoggerServiceMockFactory } from "../../../__tests__/logger-service-mock.factory.js";
+import type { LoggerService } from "../logger/logger.service.js";
 import { GenerateDocumentationUseCase } from "./generate-documentation.usecase.js";
 
 describe("GenerateDocumentationUseCase", () => {
@@ -154,21 +153,21 @@ describe("GenerateDocumentationUseCase", () => {
       expect(adapterMock.getSupportedSections).toHaveBeenCalled();
     });
 
-    it("auto-detects adapter from source and returns sections", () => {
-      const adapterMock = GeneratorAdapterMockFactory.create({
-        getSupportedSections: ["a", "b"],
-      });
-      mockGeneratorService.autoDetectCicdAdapter.mockReturnValue(adapterMock);
-
-      const result = generateDocumentationUseCase.getSupportedSections({
-        source: "./action.yml",
-      });
-
-      expect(result).toEqual(["a", "b"]);
-      expect(mockGeneratorService.autoDetectCicdAdapter).toHaveBeenCalledWith(
-        "./action.yml",
+    it("combines the sections supported by all resolved sources", () => {
+      // Arrange
+      const adapter = GeneratorAdapterMockFactory.create();
+      adapter.getSupportedSections.mockImplementation((source) =>
+        source === "README.md" ? ["badges", "actions"] : ["badges", "inputs"],
       );
-      expect(adapterMock.getSupportedSections).toHaveBeenCalled();
+      mockGeneratorService.autoDetectCicdAdapter.mockReturnValue(adapter);
+
+      // Act
+      const result = generateDocumentationUseCase.getSupportedSections({
+        source: ["actions/build/action.yml", "README.md"],
+      });
+
+      // Assert
+      expect(result).toEqual(["badges", "inputs", "actions"]);
     });
 
     it("returns undefined when no adapter is found", () => {
@@ -185,6 +184,73 @@ describe("GenerateDocumentationUseCase", () => {
   });
 
   describe("execute", () => {
+    it.each(["includeSections", "excludeSections"] as const)(
+      "rejects unsupported %s before writing any guide",
+      async (option) => {
+        // Arrange
+        const adapter = GeneratorAdapterMockFactory.create({
+          getSupportedSections: ["badges", "inputs"],
+        });
+        mockGeneratorService.autoDetectCicdAdapter.mockReturnValue(adapter);
+
+        // Act
+        const result = generateDocumentationUseCase.execute({
+          source: "./action.yml",
+          sections: { [option]: ["badges", "actions"] },
+          outputFormat: "text",
+          dryRun: false,
+          formatterOptions: { linkFormat: LinkFormat.Auto },
+        });
+
+        // Assert
+        await expect(result).rejects.toThrow(
+          /action\.yml.*actions.*badges, inputs/,
+        );
+        expect(
+          mockGeneratorService.generateDocumentationForPlatform,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      {
+        sources: ["action.yml", "./README.md"],
+        destination: "README.md",
+        error: "Cannot write README.md from action.yml",
+      },
+      {
+        sources: [".github/workflows/ci.yaml", ".github/workflows/ci.yml"],
+        destination: ".github/workflows/ci.md",
+        error: "Cannot write .github/workflows/ci.md from both",
+      },
+    ])(
+      "rejects conflicting writes to $destination before generating files",
+      async ({ sources, destination, error }) => {
+        // Arrange
+        mockReaderAdapter.findResources.mockResolvedValue(sources);
+        const adapter = GeneratorAdapterMockFactory.create({
+          getDocumentationPath: destination,
+        });
+        adapter.getDocumentationPath.mockReturnValueOnce(`./${destination}`);
+        mockGeneratorService.autoDetectCicdAdapter.mockReturnValue(adapter);
+
+        // Act
+        const result = generateDocumentationUseCase.execute({
+          outputFormat: "text",
+          source: sources,
+          dryRun: false,
+          sections: {},
+          formatterOptions: { linkFormat: LinkFormat.Auto },
+        });
+
+        // Assert
+        await expect(result).rejects.toThrow(error);
+        expect(
+          mockGeneratorService.generateDocumentationForPlatform,
+        ).not.toHaveBeenCalled();
+      },
+    );
+
     it("successfully generates documentation when adapters are found", async () => {
       const repositoryProviderMock = RepositoryProviderMockFactory.create({
         getPlatformName: "github",

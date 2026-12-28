@@ -1,4 +1,7 @@
 # Multi-stage build: build & pack then install globally in a minimal runtime image
+# Dependabot maintains this runner alongside the production base images.
+FROM ghcr.io/hoverkraft-tech/docker-base-images/testcontainers-node:1.1.0@sha256:b3f3595f681b500d8d4c2c21c11186a26b9a4ed0a39ebd89ca484c19ab514d7c AS image-tests
+
 FROM node:26-alpine AS builder
 
 WORKDIR /build
@@ -57,7 +60,7 @@ COPY ./docker/entrypoint.sh /usr/local/bin/entrypoint
 RUN chmod +x /usr/local/bin/entrypoint
 
 # Run as non-root for better security
-USER ci-dokumentor
+USER 1001:1001
 
 # Production environment variables
 ENV NODE_ENV=production
@@ -68,7 +71,7 @@ EXPOSE 0
 
 # Healthcheck: ensure the globally-installed binary is healthy
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD /usr/local/bin/ci-dokumentor --version || exit 1
+    CMD ["/usr/local/bin/ci-dokumentor", "--version"]
 
 ENTRYPOINT ["dumb-init", "/usr/local/bin/entrypoint"]
 

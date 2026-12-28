@@ -1,0 +1,93 @@
+---
+name: Internal - CI checks
+
+on:
+  workflow_call:
+    inputs:
+      candidate-images:
+        description: Build temporary images for release validation before promotion
+        type: boolean
+        default: false
+      sign-images:
+        required: true
+        type: boolean
+    outputs:
+      job-results:
+        description: GitHub results and outputs of all build, lint and validation jobs for image promotion
+        value: ${{ toJSON(jobs) }}
+      image-tag:
+        description: The image tag for the CI Dokumentor CLI
+        value: ${{ fromJSON(jobs.docker.outputs.built-images).cli.tags[0] }}
+      package-tarball-artifact-id:
+        description: The artifact ID for the package tarball
+        value: ${{ jobs.nodejs.outputs.package-tarball-artifact-id }}
+      build-artifact-id:
+        description: The artifact ID for the build output
+        value: ${{ jobs.nodejs.outputs.build-artifact-id }}
+
+permissions: {}
+
+jobs:
+  linter:
+    uses: hoverkraft-tech/ci-github-common/.github/workflows/linter.yml@8236de65f1b3ceab260e7f5fd6bcab99c25940f0 # 8.0.2
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      security-events: write
+      statuses: write
+
+  nodejs:
+    uses: hoverkraft-tech/ci-github-nodejs/.github/workflows/continuous-integration.yml@397d24655353464c26297c227b83c8bb4348fbbe # 6.0.0
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      security-events: write
+    with:
+      code-ql: javascript-typescript
+      test: '{"engine":"vitest"}'
+      package: >-
+        {"tests": "test \"$(ci-dokumentor --version)\" = \"$PACKAGE_VERSION\"\nci-dokumentor --help\ncd \"$GITHUB_WORKSPACE\"\nci-dokumentor generate --source
+        action.yml --destination \"$RUNNER_TEMP/action.md\" --repository git --cicd github-actions --dry-run\n"}
+      build: |-
+        {"commands":["build"],"artifact":["packages/docs/build","packages/**/dist"]}
+
+  docker:
+    needs: [linter, nodejs]
+    uses: hoverkraft-tech/ci-github-container/.github/workflows/docker-build-images.yml@0ab8fc16d79b968e7d065e4026d4c803bd066a91 # 5.0.3
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      issues: read
+      packages: write
+      pull-requests: read
+    secrets:
+      oci-registry-password: ${{ secrets.GITHUB_TOKEN }}
+    with:
+      candidate: ${{ inputs.candidate-images }}
+      sign: ${{ inputs.sign-images }}
+      images: |
+        [
+          {
+            "name": "cli",
+            "context": ".",
+            "dockerfile": "docker/Dockerfile",
+            "target": "production",
+            "platforms": [
+              "linux/amd64",
+              "linux/arm64"
+            ]
+          }
+        ]
+
+  test-docker:
+    needs: docker
+    uses: $/.github/workflows/__test-docker-image.yml
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    with:
+      built-images: ${{ needs.docker.outputs.built-images }}

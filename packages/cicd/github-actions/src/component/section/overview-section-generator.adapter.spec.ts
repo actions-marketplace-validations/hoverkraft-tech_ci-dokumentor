@@ -14,16 +14,16 @@ import type {
   GitHubAction,
   GitHubActionsManifest,
   GitHubWorkflow,
-} from "../github-actions-parser.js";
-import { GitHubActionMockFactory } from "../../__tests__/github-action-mock.factory.js";
-import { GitHubWorkflowMockFactory } from "../../__tests__/github-workflow-mock.factory.js";
-import { OverviewSectionGenerator } from "./overview-section-generator.adapter.js";
+} from "../../github-actions-parser.js";
+import { GitHubActionMockFactory } from "../../../__tests__/github-action-mock.factory.js";
+import { GitHubWorkflowMockFactory } from "../../../__tests__/github-workflow-mock.factory.js";
+import { ComponentOverviewSectionGenerator } from "./overview-section-generator.adapter.js";
 
-describe("OverviewSectionGenerator", () => {
+describe("ComponentOverviewSectionGenerator", () => {
   let mockRepositoryProvider: Mocked<RepositoryProvider>;
   let formatterAdapter: FormatterAdapter;
 
-  let generator: OverviewSectionGenerator;
+  let generator: ComponentOverviewSectionGenerator;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -35,7 +35,7 @@ describe("OverviewSectionGenerator", () => {
     const container = initTestContainer();
     formatterAdapter = container.get(MarkdownFormatterAdapter);
 
-    generator = new OverviewSectionGenerator();
+    generator = new ComponentOverviewSectionGenerator();
   });
 
   afterEach(() => {
@@ -711,7 +711,7 @@ Workflow with mixed permission levels
     });
 
     describe("edge cases", () => {
-      it("should handle undefined manifest gracefully", async () => {
+      it("rejects a missing overview source", async () => {
         // Act & Assert
         await expect(
           generator.generateSection({
@@ -720,9 +720,7 @@ Workflow with mixed permission levels
             repositoryProvider: mockRepositoryProvider,
             destination: "README.md",
           }),
-        ).rejects.toThrow(
-          "Cannot use 'in' operator to search for 'description' in undefined",
-        );
+        ).rejects.toThrow("An overview requires a manifest.");
       });
 
       it("should handle manifest without description property", async () => {
@@ -763,37 +761,38 @@ Workflow with mixed permission levels
             owner: "different-owner",
           }),
         },
-      ])("should generate section independent of repository with $name", async ({
-        repositoryInfo,
-      }) => {
-        // Arrange
-        const manifest: GitHubAction = {
-          usesName: "owner/repo",
-          name: "Test Action",
-          description: "Test description",
-          runs: { using: "node20" },
-        };
+      ])(
+        "should generate section independent of repository with $name",
+        async ({ repositoryInfo }) => {
+          // Arrange
+          const manifest: GitHubAction = {
+            usesName: "owner/repo",
+            name: "Test Action",
+            description: "Test description",
+            runs: { using: "node20" },
+          };
 
-        mockRepositoryProvider.getRepositoryInfo.mockResolvedValue(
-          repositoryInfo,
-        );
+          mockRepositoryProvider.getRepositoryInfo.mockResolvedValue(
+            repositoryInfo,
+          );
 
-        // Act
-        const result = await generator.generateSection({
-          formatterAdapter,
-          manifest,
-          repositoryProvider: mockRepositoryProvider,
-          destination: "README.md",
-        });
+          // Act
+          const result = await generator.generateSection({
+            formatterAdapter,
+            manifest,
+            repositoryProvider: mockRepositoryProvider,
+            destination: "README.md",
+          });
 
-        // Assert
-        const expectedOutput = `## Overview
+          // Assert
+          const expectedOutput = `## Overview
 
 Test description
 `;
 
-        expect(result.toString()).toEqual(expectedOutput);
-      });
+          expect(result.toString()).toEqual(expectedOutput);
+        },
+      );
     });
   });
 });

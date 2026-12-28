@@ -1,0 +1,78 @@
+# Run CLI image tests on every published platform and verify the composite action.
+# Successful callers can use validated-images as evidence for image promotion.
+name: Internal - Test Docker image
+
+on:
+  workflow_call:
+    inputs:
+      built-images:
+        description: Image metadata returned by the Docker build workflow
+        type: string
+        required: true
+    outputs:
+      validated-images:
+        description: Exact image metadata exercised by the smoke tests
+        value: ${{ jobs.docker-test.outputs.validated-images }}
+
+permissions: {}
+
+jobs:
+  docker-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    outputs:
+      validated-images: ${{ inputs.built-images }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hoverkraft-tech/ci-github-container/actions/docker/setup@0ab8fc16d79b968e7d065e4026d4c803bd066a91 # 5.0.3
+        with:
+          setup-buildx: "false"
+          oci-registry-username: ${{ github.actor }}
+          oci-registry-password: ${{ github.token }}
+      - name: Test the actual image entrypoint and documentation generation
+        uses: hoverkraft-tech/ci-github-container/actions/docker/test-image@0ab8fc16d79b968e7d065e4026d4c803bd066a91 # 5.0.3
+        with:
+          image: ${{ fromJSON(inputs.built-images).cli.images[0] }}
+          working-directory: tests/container-image
+          platform: ${{ matrix.platform }}
+
+  action-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: generate-docs
+        uses: $/.
+        with:
+          ci-dokumentor-version: ${{ fromJSON(inputs.built-images).cli.tags[0] }}
+          source: action.yml
+          destination: packages/docs/content/integrations/github-action.md
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - env:
+          GENERATED_FILE: ${{ steps.generate-docs.outputs.destination }}
+        run: |
+          # Assert generate-docs action outputs
+          output_destination="${GENERATED_FILE}"
+          expected_output_destination="packages/docs/content/integrations/github-action.md"
+          if [ "$output_destination" != "$expected_output_destination" ]; then
+            echo "Error: Unexpected output destination"
+            exit 1
+          fi

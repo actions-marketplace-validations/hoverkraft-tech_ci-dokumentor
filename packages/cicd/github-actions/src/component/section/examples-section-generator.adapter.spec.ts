@@ -23,10 +23,13 @@ import {
   RepositoryProviderMockFactory,
   VersionServiceMockFactory,
 } from "@ci-dokumentor/core/tests";
-import type { GitHubAction, GitHubWorkflow } from "../github-actions-parser.js";
-import { initTestContainer } from "../container.js";
-import { GitHubActionMockFactory } from "../../__tests__/github-action-mock.factory.js";
-import { GitHubWorkflowMockFactory } from "../../__tests__/github-workflow-mock.factory.js";
+import type {
+  GitHubAction,
+  GitHubWorkflow,
+} from "../../github-actions-parser.js";
+import { initTestContainer } from "../../container.js";
+import { GitHubActionMockFactory } from "../../../__tests__/github-action-mock.factory.js";
+import { GitHubWorkflowMockFactory } from "../../../__tests__/github-workflow-mock.factory.js";
 import { ExamplesSectionGenerator } from "./examples-section-generator.adapter.js";
 
 describe("ExamplesSectionGenerator", () => {
@@ -436,16 +439,13 @@ jobs:
         },
       ];
 
-      it.each(generateSectionScenarios)("$name", async ({
-        manifest,
-        version,
-        destinationContent,
-        expectedContent,
-      }) => {
-        // Arrange
-        mockReaderAdapter.resourceExists.mockReturnValue(true);
-        mockReaderAdapter.readResource.mockResolvedValue(
-          new ReadableContent(`
+      it.each(generateSectionScenarios)(
+        "$name",
+        async ({ manifest, version, destinationContent, expectedContent }) => {
+          // Arrange
+          mockReaderAdapter.resourceExists.mockReturnValue(true);
+          mockReaderAdapter.readResource.mockResolvedValue(
+            new ReadableContent(`
 # Test Action
 
 <!-- examples:start -->
@@ -455,23 +455,24 @@ jobs:
 ${destinationContent}
 
 <!-- examples:end -->`),
-        );
+          );
 
-        mockVersionService.getVersion.mockResolvedValue(
-          version ? version : mockVersion,
-        );
+          mockVersionService.getVersion.mockResolvedValue(
+            version ? version : mockVersion,
+          );
 
-        // Act
-        const result = await generator.generateSection({
-          formatterAdapter,
-          manifest,
-          repositoryProvider: mockRepositoryProvider,
-          destination: "/test/destination.md",
-        });
+          // Act
+          const result = await generator.generateSection({
+            formatterAdapter,
+            manifest,
+            repositoryProvider: mockRepositoryProvider,
+            destination: "/test/destination.md",
+          });
 
-        // Assert
-        expect(result.toString()).toEqual(expectedContent);
-      });
+          // Assert
+          expect(result.toString()).toEqual(expectedContent);
+        },
+      );
     });
 
     it("should throws on file system errors", async () => {

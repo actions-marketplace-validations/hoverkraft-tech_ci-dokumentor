@@ -1,18 +1,19 @@
-import { inject, injectable } from "inversify";
+import { resolve } from "node:path";
 import {
+  ConcurrencyService,
+  FileReaderAdapter,
+  type FormatterOptions,
   type GenerateSectionsOptions,
   type GeneratorAdapter,
   GeneratorService,
+  type ReaderAdapter,
   type RepositoryOptions,
   type RepositoryOptionsDescriptors,
   type RepositoryProvider,
   RepositoryService,
   type SectionOptionsDescriptors,
-  type FormatterOptions,
-  FileReaderAdapter,
-  ConcurrencyService,
 } from "@ci-dokumentor/core";
-import type { ReaderAdapter } from "@ci-dokumentor/core";
+import { inject, injectable } from "inversify";
 import { LoggerService } from "../logger/logger.service.js";
 import {
   AbstractMultiFileUseCase,
@@ -180,23 +181,15 @@ export class GenerateDocumentationUseCase extends AbstractMultiFileUseCase<Gener
     cicdPlatform?: string;
     source?: string | string[];
   }): Record<string, SectionOptionsDescriptors> {
-    // Use first source if array for detection
-    const sourceForDetection = Array.isArray(source) ? source[0] : source;
+    const file = Array.isArray(source) ? source[0] : source;
+    return this.findGenerator(file, cicdPlatform)?.getSectionsOptions() ?? {};
+  }
 
-    let generatorAdapter: GeneratorAdapter | undefined;
-    if (cicdPlatform) {
-      generatorAdapter =
-        this.generatorService.getGeneratorAdapterByPlatform(cicdPlatform);
-    } else if (sourceForDetection) {
-      generatorAdapter =
-        this.generatorService.autoDetectCicdAdapter(sourceForDetection);
-    }
-
-    if (generatorAdapter) {
-      return generatorAdapter.getSectionsOptions();
-    }
-
-    return {};
+  private findGenerator(source?: string, platform?: string) {
+    if (platform)
+      return this.generatorService.getGeneratorAdapterByPlatform(platform);
+    if (source) return this.generatorService.autoDetectCicdAdapter(source);
+    return undefined;
   }
 
   /**
@@ -209,23 +202,39 @@ export class GenerateDocumentationUseCase extends AbstractMultiFileUseCase<Gener
     cicdPlatform?: string;
     source?: string | string[];
   }): string[] | undefined {
-    // Use first source if array for detection
-    const sourceForDetection = Array.isArray(source) ? source[0] : source;
+    const files = Array.isArray(source) ? source : [source];
+    const supported = new Set(
+      files.flatMap(
+        (file) =>
+          this.findGenerator(file, cicdPlatform)?.getSupportedSections(file) ??
+          [],
+      ),
+    );
+    return supported.size ? [...supported] : undefined;
+  }
 
-    let generatorAdapter: GeneratorAdapter | undefined;
-    if (cicdPlatform) {
-      generatorAdapter =
-        this.generatorService.getGeneratorAdapterByPlatform(cicdPlatform);
-    } else if (sourceForDetection) {
-      generatorAdapter =
-        this.generatorService.autoDetectCicdAdapter(sourceForDetection);
+  private validateSections(
+    files: string[],
+    { sections, cicd }: GenerateDocumentationUseCaseInput,
+  ): void {
+    const requested = [
+      ...(sections.includeSections ?? []),
+      ...(sections.excludeSections ?? []),
+    ];
+    if (!requested.length) return;
+
+    const supported = this.getSupportedSections({
+      source: files,
+      cicdPlatform: cicd?.platform,
+    });
+    if (!supported) return;
+    const unknown = requested.filter((id) => !supported.includes(id));
+    if (unknown.length) {
+      const target = files.length === 1 ? files[0] : "the selected sources";
+      throw new Error(
+        `Unsupported sections for ${target}: ${unknown.join(", ")}. Supported sections: ${supported.join(", ")}.`,
+      );
     }
-
-    if (generatorAdapter) {
-      return generatorAdapter.getSupportedSections();
-    }
-
-    return undefined;
   }
 
   async execute(
@@ -240,13 +249,16 @@ export class GenerateDocumentationUseCase extends AbstractMultiFileUseCase<Gener
       );
     }
 
-    // Validate destination is not provided when processing multiple files
-    if (resolvedFiles.length > 1 && input.destination) {
-      throw new Error(
-        "--destination option cannot be used when processing multiple files. Destinations will be auto-detected.",
-      );
+    if (resolvedFiles.length > 1) {
+      if (input.destination) {
+        throw new Error(
+          "--destination option cannot be used when processing multiple files. Destinations will be auto-detected.",
+        );
+      }
+      this.checkDestinations(resolvedFiles, input.cicd?.platform);
     }
 
+    this.validateSections(resolvedFiles, input);
     const executionContext = this.initializeExecutionContext(
       "documentation generation",
       input,
@@ -254,6 +266,31 @@ export class GenerateDocumentationUseCase extends AbstractMultiFileUseCase<Gener
     );
 
     return this.processFilesConcurrently(input, executionContext);
+  }
+
+  private checkDestinations(files: string[], platform?: string): void {
+    const sources = new Set(files.map((file) => resolve(file)));
+    const writers = new Map<string, string>();
+    for (const file of files) {
+      const adapter = this.findGenerator(file, platform);
+      if (!adapter) continue;
+
+      const destination = adapter.getDocumentationPath(file);
+      const outputPath = resolve(destination);
+      if (outputPath !== resolve(file) && sources.has(outputPath)) {
+        throw new Error(
+          `Cannot write ${destination} from ${file} while also using it as a source.`,
+        );
+      }
+
+      const previous = writers.get(outputPath);
+      if (previous) {
+        throw new Error(
+          `Cannot write ${destination} from both ${previous} and ${file}.`,
+        );
+      }
+      writers.set(outputPath, file);
+    }
   }
 
   protected async processFile(

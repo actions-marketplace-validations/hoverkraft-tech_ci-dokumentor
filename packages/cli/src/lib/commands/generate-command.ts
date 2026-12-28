@@ -1,12 +1,12 @@
-import { inject, injectable, injectFromBase } from "inversify";
-import { type Command, Option } from "commander";
 import {
+  type FormatterOptions,
   type GenerateSectionsOptions,
+  LinkFormat,
   type RepositoryOptions,
   type SectionOptions,
-  LinkFormat,
-  type FormatterOptions,
 } from "@ci-dokumentor/core";
+import { type Command, Option } from "commander";
+import { inject, injectable, injectFromBase } from "inversify";
 import {
   GenerateDocumentationUseCase,
   type GenerateDocumentationUseCaseInput,
@@ -58,7 +58,7 @@ export class GenerateCommand extends BaseCommand {
       .description("Generate documentation from CI/CD manifest files")
       .requiredOption(
         "-s, --source <file...>",
-        "Source manifest file path(s) to handle. Supports glob patterns and multiple files.",
+        "Manifest files, glob patterns or a marked repository README.md.",
       )
       .option(
         "-d, --destination <file>",
@@ -177,21 +177,6 @@ export class GenerateCommand extends BaseCommand {
           thisCommand.addOption(option);
         }
       }
-    }
-
-    const supportedSections =
-      await this.generateDocumentationUseCase.getSupportedSections({
-        cicdPlatform: thisCommand.getOptionValue("cicd"),
-        source: thisCommand.getOptionValue("source"),
-      });
-
-    if (supportedSections) {
-      thisCommand.options
-        .find((o) => o.flags === "--include-sections")
-        ?.choices(supportedSections);
-      thisCommand.options
-        .find((o) => o.flags === "--exclude-sections")
-        ?.choices(supportedSections);
     }
   }
 

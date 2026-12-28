@@ -11,10 +11,11 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
 ## Usage
 
 ```yaml
-- uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+- uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     # Source manifest file path(s) to handle. Supports:
     # - Single file: `action.yml`
+    # - Repository catalog: `README.md` with section markers
     # - Multiple files (space-separated): `action.yml .github/workflows/ci.yml`
     # - Multiple files (newline-separated): Use multiline YAML string
     # - Glob patterns: `*.yml` or `.github/workflows/*.yml`
@@ -45,8 +46,9 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
     # Version to document (auto-detected if not specified).
     version: ""
 
-    # JSON array of extra badges to include in the documentation.
-    # Each badge should have `label`, `url`, and optional `linkUrl` properties.
+    # JSON array of badges to append after the built-in badges.
+    # Defaults to `.github/readme-badges.json` in the repository root. Pass `[]` to skip the file.
+    # Each badge requires `label` and `url`. Set `linkUrl` to make it clickable.
     extra-badges: ""
 
     # Transform bare URLs to links.
@@ -78,6 +80,7 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ | --------------------- |
 | **`source`**                | Source manifest file path(s) to handle. Supports:                                                                                                            | **true**     | -                     |
 |                             | - Single file: `action.yml`                                                                                                                                  |              |                       |
+|                             | - Repository catalog: `README.md` with section markers                                                                                                       |              |                       |
 |                             | - Multiple files (space-separated): `action.yml .github/workflows/ci.yml`                                                                                    |              |                       |
 |                             | - Multiple files (newline-separated): Use multiline YAML string                                                                                              |              |                       |
 |                             | - Glob patterns: `*.yml` or `.github/workflows/*.yml`                                                                                                        |              |                       |
@@ -89,8 +92,9 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
 | **`exclude-sections`**      | Comma-separated list of sections to exclude.                                                                                                                 | **false**    | -                     |
 | **`dry-run`**               | Whether to perform a dry run (no files are written).                                                                                                         | **false**    | `false`               |
 | **`version`**               | Version to document (auto-detected if not specified).                                                                                                        | **false**    | -                     |
-| **`extra-badges`**          | JSON array of extra badges to include in the documentation.                                                                                                  | **false**    | -                     |
-|                             | Each badge should have `label`, `url`, and optional `linkUrl` properties.                                                                                    |              |                       |
+| **`extra-badges`**          | JSON array of badges to append after the built-in badges.                                                                                                    | **false**    | -                     |
+|                             | Defaults to `.github/readme-badges.json` in the repository root. Pass `[]` to skip the file.                                                                 |              |                       |
+|                             | Each badge requires `label` and `url`. Set `linkUrl` to make it clickable.                                                                                   |              |                       |
 | **`format-link`**           | Transform bare URLs to links.                                                                                                                                | **false**    | `auto`                |
 |                             | Types: `auto` (autolinks), `full` (full links), `false` (disabled).                                                                                          |              |                       |
 | **`concurrency`**           | Maximum number of files to process concurrently when processing multiple files.                                                                              | **false**    | `5`                   |
@@ -120,7 +124,7 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
 
 ```yaml
 - name: Generate Workflow Documentation
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: ".github/workflows/ci.yml"
 ```
@@ -129,7 +133,7 @@ CI Dokumentor can be used directly as a GitHub Action in your workflows, making 
 
 ```yaml
 - name: Generate Enhanced Documentation
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: "action.yml"
     destination: "docs/README.md"
@@ -148,7 +152,7 @@ The GitHub Action now natively supports multiple files and glob patterns through
 
 ```yaml
 - name: Generate Documentation for All YAML Files
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: "*.yml"
     concurrency: 10
@@ -158,7 +162,7 @@ The GitHub Action now natively supports multiple files and glob patterns through
 
 ```yaml
 - name: Generate Documentation for Multiple Files
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: "action.yml .github/workflows/ci.yml .github/workflows/cd.yml"
 ```
@@ -167,7 +171,7 @@ The GitHub Action now natively supports multiple files and glob patterns through
 
 ```yaml
 - name: Generate Documentation for Multiple Files
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: |
       action.yml
@@ -187,7 +191,7 @@ For more control over parallel execution, you can still use GitHub Actions matri
         - action.yml
         - .github/workflows/ci.yml
         - .github/workflows/cd.yml
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: ${{ matrix.file }}
 ```
@@ -198,7 +202,7 @@ To preview changes without modifying files, set the `dry-run` input to `true`. T
 
 ```yaml
 - name: Generate Documentation (dry-run)
-  uses: hoverkraft-tech/ci-dokumentor@f86631afb5e23eafaf68be94d38a4d4b48f3fa9a # 0.5.0
+  uses: hoverkraft-tech/ci-dokumentor@a9df71f305ba6e2640f1c9fc2f26efee7420e18c # 0.7.2
   with:
     source: "action.yml"
     dry-run: "true"

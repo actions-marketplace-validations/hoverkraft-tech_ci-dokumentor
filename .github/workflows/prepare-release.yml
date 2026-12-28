@@ -1,0 +1,18 @@
+name: Prepare release labels
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  prepare:
+    uses: hoverkraft-tech/ci-github-publish/.github/workflows/prepare-release.yml@6e5e8ea10078a0d4361e09c00b1490029b255c20 # 4.0.0
+    permissions:
+      contents: read
+      pull-requests: write

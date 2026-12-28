@@ -9,16 +9,19 @@ import {
   RepositoryInfoMockFactory,
   RepositoryProviderMockFactory,
 } from "@ci-dokumentor/core/tests";
-import type { GitHubAction, GitHubWorkflow } from "../github-actions-parser.js";
-import { GitHubActionMockFactory } from "../../__tests__/github-action-mock.factory.js";
-import { initTestContainer } from "../container.js";
-import { HeaderSectionGenerator } from "./header-section-generator.adapter.js";
+import type {
+  GitHubAction,
+  GitHubWorkflow,
+} from "../../github-actions-parser.js";
+import { GitHubActionMockFactory } from "../../../__tests__/github-action-mock.factory.js";
+import { initTestContainer } from "../../container.js";
+import { ComponentHeaderSectionGenerator } from "./header-section-generator.adapter.js";
 
-describe("HeaderSectionGenerator", () => {
+describe("ComponentHeaderSectionGenerator", () => {
   let mockRepositoryProvider: Mocked<RepositoryProvider>;
   let formatterAdapter: FormatterAdapter;
 
-  let generator: HeaderSectionGenerator;
+  let generator: ComponentHeaderSectionGenerator;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -30,7 +33,7 @@ describe("HeaderSectionGenerator", () => {
     const container = initTestContainer();
     formatterAdapter = container.get(MarkdownFormatterAdapter);
 
-    generator = new HeaderSectionGenerator();
+    generator = new ComponentHeaderSectionGenerator();
   });
 
   afterEach(() => {

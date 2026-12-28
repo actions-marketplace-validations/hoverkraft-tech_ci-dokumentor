@@ -4,186 +4,69 @@ name: Common Continuous Integration tasks
 on:
   workflow_call:
     inputs:
+      candidate-images:
+        description: Build temporary images for release validation before promotion
+        type: boolean
+        default: false
       sign-images:
         required: true
         type: boolean
     outputs:
+      job-results:
+        description: GitHub results and outputs of all build, lint and validation jobs for image promotion
+        value: ${{ jobs.checks.outputs.job-results }}
       image-tag:
         description: The image tag for the CI Dokumentor CLI
-        value: ${{ fromJSON(jobs.docker.outputs.built-images).cli.tags[0] }}
+        value: ${{ jobs.checks.outputs.image-tag }}
       package-tarball-artifact-id:
         description: The artifact ID for the package tarball
-        value: ${{ jobs.package-test.outputs.package-tarball-artifact-id }}
-      package-tarball-path:
-        description: The relative path to the package tarball for downstream jobs
-        value: ${{ jobs.package-test.outputs.package-tarball-path }}
+        value: ${{ jobs.checks.outputs.package-tarball-artifact-id }}
       build-artifact-id:
         description: The artifact ID for the build output
-        value: ${{ jobs.nodejs.outputs.build-artifact-id }}
+        value: ${{ jobs.checks.outputs.build-artifact-id }}
 
 permissions: {}
 
 jobs:
-  linter:
-    uses: hoverkraft-tech/ci-github-common/.github/workflows/linter.yml@3a27d31e9ccefbe9609cc9165017ed100ff34a22 # 0.38.0
+  checks:
+    uses: $/.github/workflows/__checks.yml
     permissions:
       actions: read
       contents: read
-      issues: write
-      packages: read
-      pull-requests: write
-      security-events: write
-      statuses: write
-
-  nodejs:
-    uses: hoverkraft-tech/ci-github-nodejs/.github/workflows/continuous-integration.yml@df348077afa4e79725151d50606e9dc63f86dcb6 # 0.24.4
-    permissions:
-      contents: read
-      id-token: write
-      packages: read
-      pull-requests: write
-      security-events: write
-    with:
-      build: |
-        {
-          "commands": ["build"],
-          "artifact": ["packages/docs/build", "packages/cli/dist"]
-        }
-      test: |
-        { "coverage": "codecov" }
-
-  package-test:
-    needs: [linter, nodejs]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      package-tarball-artifact-id: ${{ steps.package.outputs.package-tarball-artifact-id }}
-      package-tarball-path: ${{ steps.package.outputs.package-tarball-path }}
-    steps:
-      - id: package
-        name: Create package tarball
-        uses: hoverkraft-tech/ci-github-nodejs/actions/package@df348077afa4e79725151d50606e9dc63f86dcb6 # 0.24.4
-        with:
-          working-directory: .
-          package-directory: packages/cli
-          build-artifact-id: ${{ needs.nodejs.outputs.build-artifact-id }}
-          build-artifact-path: "/"
-          version: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-
-      - name: Install package globally
-        env:
-          PACKAGE_TARBALL_PATH: ${{ steps.package.outputs.package-tarball-path }}
-        run: npm install -g "${PACKAGE_TARBALL_PATH}"
-
-      # Test version command
-      - name: Test version command
-        run: npx ci-dokumentor --version
-
-      # Test help command
-      - name: Test help command
-        run: npx ci-dokumentor --help
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Test generate command
-      - name: Test generate command
-        run: |
-          npx ci-dokumentor generate \
-          --source "action.yml" \
-          --destination "packages/docs/content/integrations/github-action.md" \
-          --dry-run
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  docker:
-    needs: [linter, nodejs]
-    uses: hoverkraft-tech/ci-github-container/.github/workflows/docker-build-images.yml@f8255a6a37eb141fa331527f5aed9b9e1d598c77 # 0.38.0
-    permissions:
-      contents: read
-      id-token: write
       issues: read
       packages: write
       pull-requests: read
-    secrets:
-      oci-registry-password: ${{ secrets.GITHUB_TOKEN }}
+      security-events: write
+      statuses: write
+      id-token: write
+      attestations: write
     with:
-      sign: ${{ inputs.sign-images }}
-      images: |
-        [
-          {
-            "name": "cli",
-            "context": ".",
-            "dockerfile": "docker/Dockerfile",
-            "target": "production",
-            "platforms": [
-              "linux/amd64",
-              "linux/arm64"
-            ]
-          }
-        ]
-
-  docker-test:
-    needs: docker
-    runs-on: ubuntu-latest
+      candidate-images: ${{ inputs.candidate-images }}
+      sign-images: ${{ inputs.sign-images }}
+  reports:
+    uses: hoverkraft-tech/ci-github-common/.github/workflows/publish-ci-reports.yml@8236de65f1b3ceab260e7f5fd6bcab99c25940f0 # 8.0.2
+    if: always()
+    needs: checks
     permissions:
+      actions: read
       contents: read
-      packages: read
-    env:
-      IMAGE: ${{ fromJSON(needs.docker.outputs.built-images).cli.images[0] }}
-    steps:
-      # Test version command
-      - run: docker run --rm "$IMAGE" --version
-
-      # Test help command
-      - run: docker run --rm "$IMAGE" --help
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Test generate command (dry-run) on this repository's action.yml file
-      - run: |
-          docker run --rm \
-          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
-          -u "$(id -u):$(id -g)" \
-          -w "$GITHUB_WORKSPACE" \
-          -e GITHUB_TOKEN \
-          "$IMAGE" \
-          generate \
-          --source "action.yml" \
-          --destination "packages/docs/content/integrations/github-action.md" \
-          --dry-run
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  action-test:
-    needs: docker
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - id: generate-docs
-        uses: ./
-        with:
-          ci-dokumentor-version: ${{ fromJSON(needs.docker.outputs.built-images).cli.tags[0] }}
-          source: action.yml
-          destination: packages/docs/content/integrations/github-action.md
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - env:
-          GENERATED_FILE: ${{ steps.generate-docs.outputs.destination }}
-        run: |
-          # Assert generate-docs action outputs
-          output_destination="${GENERATED_FILE}"
-          expected_output_destination="packages/docs/content/integrations/github-action.md"
-          if [ "$output_destination" != "$expected_output_destination" ]; then
-            echo "Error: Unexpected output destination"
-            exit 1
-          fi
+      pull-requests: write
+      code-quality: write
+      id-token: write
+      security-events: write
+    with:
+      job-results: ${{ needs.checks.outputs.job-results || toJSON(needs) }}
+      test-coverage-reporters: |
+        auto
+        codecov
+        comment
+  complete:
+    name: CI complete
+    if: always()
+    needs:
+      - checks
+      - reports
+    uses: hoverkraft-tech/ci-github-common/.github/workflows/check-jobs.yml@8236de65f1b3ceab260e7f5fd6bcab99c25940f0 # 8.0.2
+    permissions: {}
+    with:
+      job-results: ${{ toJSON(needs) }}

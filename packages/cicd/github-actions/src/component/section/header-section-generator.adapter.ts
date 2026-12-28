@@ -6,11 +6,11 @@ import {
 } from "@ci-dokumentor/core";
 import { icons } from "feather-icons";
 import { injectable } from "inversify";
-import type { GitHubActionsManifest } from "../github-actions-parser.js";
-import { GitHubActionsSectionGeneratorAdapter } from "./github-actions-section-generator.adapter.js";
+import type { GitHubActionsManifest } from "../../github-actions-parser.js";
+import { GitHubActionsSectionGeneratorAdapter } from "../../section/github-actions-section-generator.adapter.js";
 
 @injectable()
-export class HeaderSectionGenerator extends HeaderSectionMixin<
+export class ComponentHeaderSectionGenerator extends HeaderSectionMixin<
   GitHubActionsManifest,
   typeof GitHubActionsSectionGeneratorAdapter
 >(GitHubActionsSectionGeneratorAdapter) {
